@@ -1,4 +1,9 @@
+import jwt from "jsonwebtoken";
+import Ssuperadmin from "../models/superAminModel.js";
 import Appointment from "../models/appointmentModel.js";
+
+const JWT_SECRET = () => process.env.JWT_SECRET || "SECRET_KEY";
+const PARTNER_CONTACT_VISIBLE_STATUSES = ["ASSIGNED", "ACCEPTED", "IN_PROGRESS"];
 import Sprovider from "../models/providerModel.js";
 import Suser from "../models/suserModel.js";
 import SalonService from "../models/salonServiceModel.js";
@@ -416,9 +421,38 @@ export const getMyCustomerAppointments = async (req, res) => {
       counts.ALL += r.count;
     }
 
+    // Conditionally attach partner mobile ONLY for ASSIGNED, ACCEPTED, IN_PROGRESS orders
+    const visiblePartnerIds = [
+      ...new Set(
+        appointments
+          .filter((a) => PARTNER_CONTACT_VISIBLE_STATUSES.includes(String(a.status || "").toUpperCase()))
+          .map((a) => a.partnerId)
+      ),
+    ];
+
+    let partnerMobileMap = {};
+    if (visiblePartnerIds.length > 0) {
+      const visiblePartners = await Sprovider.find({ sprovid: { $in: visiblePartnerIds } })
+        .select("sprovid mobile")
+        .lean();
+      partnerMobileMap = Object.fromEntries(visiblePartners.map((p) => [p.sprovid, p.mobile || ""]));
+    }
+
+    const sanitizedAppointments = appointments.map((apt) => {
+      const statusUpper = String(apt.status || "").toUpperCase();
+      const canView = PARTNER_CONTACT_VISIBLE_STATUSES.includes(statusUpper);
+      return {
+        ...apt,
+        canViewPartnerMobile: canView,
+        ...(canView && partnerMobileMap[apt.partnerId]
+          ? { partnerMobile: partnerMobileMap[apt.partnerId] }
+          : { partnerMobile: null }),
+      };
+    });
+
     return res.status(200).json({
       success: true,
-      appointments,
+      appointments: sanitizedAppointments,
       counts,
       pagination: { total, page: Number(page), limit: Number(limit), totalPages: Math.max(1, Math.ceil(total / Number(limit))) },
     });
@@ -792,15 +826,88 @@ export const updateAppointmentStatusByPartner = async (req, res) => {
   }
 };
 
-// Get single appointment (authorized for its customer, partner, or super admin)
+// Get single appointment (authenticated owner customer, assigned partner, or super admin ONLY)
 export const getAppointmentDetails = async (req, res) => {
   try {
     const { appointmentId } = req.params;
+    const rawAuth = req.headers.authorization || "";
+    const bearerToken = rawAuth.startsWith("Bearer ") ? rawAuth.replace("Bearer ", "").trim() : "";
+    const rawCode = rawAuth.startsWith("Bearer ") ? bearerToken : rawAuth.trim();
+
+    if (!rawAuth.trim()) {
+      return res.status(401).json({ success: false, message: "Authentication required" });
+    }
+
     const appointment = await Appointment.findOne({ appointmentId }).lean();
     if (!appointment) {
       return res.status(404).json({ success: false, message: "Appointment not found" });
     }
-    return res.status(200).json({ success: true, appointment });
+
+    let callerRole = null;
+    let callerId = null;
+
+    if (bearerToken) {
+      try {
+        const decoded = jwt.verify(bearerToken, JWT_SECRET());
+        if (decoded?.id === appointment.customerId) {
+          const customer = await Suser.findOne({
+            suid: decoded.id,
+            accesstoken: bearerToken,
+          })
+            .select("_id isActive")
+            .lean();
+          if (customer && customer.isActive !== false) {
+            callerRole = "customer";
+            callerId = decoded.id;
+          }
+        } else if (decoded?.id === appointment.partnerId) {
+          const partner = await Sprovider.findOne({
+            sprovid: decoded.id,
+            accesstoken: bearerToken,
+          })
+            .select("_id isActive")
+            .lean();
+          if (partner && partner.isActive !== false) {
+            callerRole = "partner";
+            callerId = decoded.id;
+          }
+        }
+      } catch {
+        // Fall through to adminCode check
+      }
+    }
+
+    if (!callerRole && rawCode) {
+      const admin = await Ssuperadmin.findOne({ adminCode: rawCode }).select("_id").lean();
+      if (admin) {
+        callerRole = "admin";
+        callerId = admin._id;
+      }
+    }
+
+    if (!callerRole) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to view this appointment",
+      });
+    }
+
+    const responseAppointment = { ...appointment };
+    if (callerRole === "customer") {
+      const statusUpper = String(appointment.status || "").toUpperCase();
+      const canView = PARTNER_CONTACT_VISIBLE_STATUSES.includes(statusUpper);
+      responseAppointment.canViewPartnerMobile = canView;
+      if (canView) {
+        const partner = await Sprovider.findOne({ sprovid: appointment.partnerId })
+          .select("mobile")
+          .lean();
+        responseAppointment.partnerMobile = partner?.mobile || null;
+      } else {
+        responseAppointment.partnerMobile = null;
+      }
+    }
+
+    return res.status(200).json({ success: true, appointment: responseAppointment });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }

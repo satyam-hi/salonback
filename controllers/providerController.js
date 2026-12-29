@@ -1,4 +1,5 @@
 import Sprovider from "../models/providerModel.js";
+import Ssuperadmin from "../models/superAminModel.js";
 import Scity from "../models/cityModel.js";
 import SlocalAria from "../models/localAriaModel.js";
 import Sservices from "../models/servicesModel.js";
@@ -122,7 +123,7 @@ export const getAllProvider = async (req, res) => {
     const [totalProviders, providers, settings, cities, areas, categories] = await Promise.all([
       Sprovider.countDocuments(filter),
       Sprovider.find(filter)
-        .select("-password -accesstoken -sessionAccesstoken -emailVerifyAccesstoken")
+        .select("-password -accesstoken -sessionAccesstoken -emailVerifyAccesstoken -mobile")
         .sort(sortObj)
         .skip(skip)
         .limit(pageLimit)
@@ -464,11 +465,39 @@ export const logoutProvider = async (req, res) => {
 };
 
 // Public single partner profile with active services, reviews, location names & markup prices
+// Partner's mobile number is hidden publicly and only returned to the partner themselves or Super Admin
 export const getProviderById = async (req, res) => {
   try {
     const { sprovid } = req.params;
+
+    // Determine if caller is the partner owner or a verified Super Admin
+    let canViewPrivateContact = false;
+    const rawAuth = req.headers.authorization || "";
+    const bearerToken = rawAuth.startsWith("Bearer ") ? rawAuth.replace("Bearer ", "").trim() : "";
+    const rawCode = rawAuth.startsWith("Bearer ") ? bearerToken : rawAuth.trim();
+
+    if (bearerToken) {
+      try {
+        const decoded = jwt.verify(bearerToken, JWT_SECRET());
+        if (decoded?.id === sprovid) {
+          const ownCheck = await Sprovider.findOne({ sprovid, accesstoken: bearerToken }).select("_id").lean();
+          if (ownCheck) canViewPrivateContact = true;
+        }
+      } catch {
+        // Not a valid partner JWT — keep private contact hidden
+      }
+    }
+    if (!canViewPrivateContact && rawCode) {
+      const admin = await Ssuperadmin.findOne({ adminCode: rawCode }).select("_id").lean();
+      if (admin) canViewPrivateContact = true;
+    }
+
+    const selectFields = canViewPrivateContact
+      ? "-password -accesstoken -sessionAccesstoken -emailVerifyAccesstoken"
+      : "-password -accesstoken -sessionAccesstoken -emailVerifyAccesstoken -mobile";
+
     const provider = await Sprovider.findOne({ sprovid })
-      .select("-password -accesstoken -sessionAccesstoken -emailVerifyAccesstoken")
+      .select(selectFields)
       .lean();
 
     if (!provider) {

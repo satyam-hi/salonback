@@ -18,6 +18,8 @@ import {
   minutesToTime,
   awardPartnerPoints,
   recordCompletedSaleAndCheckCommission,
+  extractYouTubeVideoId,
+  makeId,
 } from "../utils/salonHelpers.js";
 import SalonReview from "../models/salonReviewModel.js";
 import mongoose from "mongoose";
@@ -1211,6 +1213,160 @@ export const adminMarkCommissionPaid = async (req, res) => {
       success: true,
       message: "Commission marked as paid and partner unlocked",
       payment: result.payment,
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// ======================================================
+// PARTNER YOUTUBE VIDEO SHOWCASE (Super Admin Only, max 5)
+// ======================================================
+
+const MAX_YOUTUBE_VIDEOS = 5;
+
+// POST /api/super-admin/partners/:sprovid/videos
+export const adminAddPartnerVideo = async (req, res) => {
+  try {
+    const { sprovid } = req.params;
+    const { url, title = "", description = "" } = req.body;
+    const adminName = req.admin?.name || "Super Admin";
+
+    const youtubeId = extractYouTubeVideoId(url);
+    if (!youtubeId) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a valid YouTube video URL (watch, youtu.be, Shorts, Embed, or Live link).",
+      });
+    }
+
+    const partner = await Sprovider.findOne({ sprovid });
+    if (!partner) {
+      return res.status(404).json({ success: false, message: "Partner not found" });
+    }
+
+    const existingVideos = Array.isArray(partner.youtubeVideos) ? partner.youtubeVideos : [];
+
+    if (existingVideos.length >= MAX_YOUTUBE_VIDEOS) {
+      return res.status(400).json({
+        success: false,
+        code: "MAX_VIDEOS_REACHED",
+        message: `Maximum ${MAX_YOUTUBE_VIDEOS} YouTube videos allowed per partner. Delete an existing video to add a new one.`,
+      });
+    }
+
+    if (existingVideos.some((v) => v.youtubeId === youtubeId)) {
+      return res.status(409).json({
+        success: false,
+        message: "This YouTube video is already added for this partner.",
+      });
+    }
+
+    const newVideo = {
+      videoId: makeId("YT"),
+      youtubeId,
+      url: String(url).trim(),
+      title: String(title || "").trim().slice(0, 120),
+      description: String(description || "").trim().slice(0, 300),
+      addedBy: adminName,
+      addedAt: new Date(),
+    };
+
+    partner.youtubeVideos.push(newVideo);
+    await partner.save();
+
+    return res.status(201).json({
+      success: true,
+      message: "YouTube video added to partner showcase.",
+      video: newVideo,
+      youtubeVideos: partner.youtubeVideos,
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// PUT /api/super-admin/partners/:sprovid/videos/:videoId
+export const adminUpdatePartnerVideo = async (req, res) => {
+  try {
+    const { sprovid, videoId } = req.params;
+    const { url, title, description } = req.body;
+
+    const partner = await Sprovider.findOne({ sprovid });
+    if (!partner) {
+      return res.status(404).json({ success: false, message: "Partner not found" });
+    }
+
+    const idx = (partner.youtubeVideos || []).findIndex((v) => v.videoId === videoId);
+    if (idx === -1) {
+      return res.status(404).json({ success: false, message: "Video not found" });
+    }
+
+    if (url !== undefined) {
+      const youtubeId = extractYouTubeVideoId(url);
+      if (!youtubeId) {
+        return res.status(400).json({
+          success: false,
+          message: "Please enter a valid YouTube video URL.",
+        });
+      }
+      const duplicate = partner.youtubeVideos.some(
+        (v, i) => i !== idx && v.youtubeId === youtubeId
+      );
+      if (duplicate) {
+        return res.status(409).json({
+          success: false,
+          message: "Another entry already uses this YouTube video.",
+        });
+      }
+      partner.youtubeVideos[idx].url = String(url).trim();
+      partner.youtubeVideos[idx].youtubeId = youtubeId;
+    }
+
+    if (title !== undefined) {
+      partner.youtubeVideos[idx].title = String(title).trim().slice(0, 120);
+    }
+    if (description !== undefined) {
+      partner.youtubeVideos[idx].description = String(description).trim().slice(0, 300);
+    }
+
+    partner.markModified("youtubeVideos");
+    await partner.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "YouTube video updated successfully.",
+      video: partner.youtubeVideos[idx],
+      youtubeVideos: partner.youtubeVideos,
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// DELETE /api/super-admin/partners/:sprovid/videos/:videoId
+export const adminDeletePartnerVideo = async (req, res) => {
+  try {
+    const { sprovid, videoId } = req.params;
+
+    const partner = await Sprovider.findOne({ sprovid });
+    if (!partner) {
+      return res.status(404).json({ success: false, message: "Partner not found" });
+    }
+
+    const before = (partner.youtubeVideos || []).length;
+    partner.youtubeVideos = (partner.youtubeVideos || []).filter((v) => v.videoId !== videoId);
+
+    if (partner.youtubeVideos.length === before) {
+      return res.status(404).json({ success: false, message: "Video not found" });
+    }
+
+    await partner.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "YouTube video deleted successfully.",
+      youtubeVideos: partner.youtubeVideos,
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });

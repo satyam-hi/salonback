@@ -25,6 +25,9 @@ import {
   adminUpdateOrderStatus,
   adminGetCommissionPayments,
   adminMarkCommissionPaid,
+  adminAddPartnerVideo,
+  adminUpdatePartnerVideo,
+  adminDeletePartnerVideo,
 } from "../controllers/marketplaceAdminController.js";
 import { SuperAdminAuthMiddleware } from "../middleware/superAdminAuth.js";
 
@@ -47,6 +50,9 @@ SuperAdminRouter.get("/partners", SuperAdminAuthMiddleware, adminGetPartners);
 SuperAdminRouter.get("/partners/:sprovid", SuperAdminAuthMiddleware, adminGetPartnerFullDetails);
 SuperAdminRouter.put("/partners/:sprovid/approval", SuperAdminAuthMiddleware, adminUpdatePartnerApproval);
 SuperAdminRouter.put("/partners/:sprovid/status", SuperAdminAuthMiddleware, adminTogglePartnerActive);
+SuperAdminRouter.post("/partners/:sprovid/videos", SuperAdminAuthMiddleware, adminAddPartnerVideo);
+SuperAdminRouter.put("/partners/:sprovid/videos/:videoId", SuperAdminAuthMiddleware, adminUpdatePartnerVideo);
+SuperAdminRouter.delete("/partners/:sprovid/videos/:videoId", SuperAdminAuthMiddleware, adminDeletePartnerVideo);
 
 SuperAdminRouter.get("/orders", SuperAdminAuthMiddleware, adminGetOrders);
 SuperAdminRouter.get("/orders/:appointmentId", SuperAdminAuthMiddleware, adminGetOrderDetails);

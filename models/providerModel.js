@@ -1,6 +1,19 @@
 import mongoose from "mongoose";
 import bcrypt from "bcrypt";
 
+const youtubeVideoSchema = new mongoose.Schema(
+  {
+    videoId: { type: String, required: true },
+    youtubeId: { type: String, required: true },
+    url: { type: String, required: true, trim: true },
+    title: { type: String, default: "", trim: true, maxlength: 120 },
+    description: { type: String, default: "", trim: true, maxlength: 300 },
+    addedBy: { type: String, default: "Super Admin" },
+    addedAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
 const providerSchema = new mongoose.Schema(
   {
     sprovid: { type: String, unique: true, sparse: true },
@@ -22,6 +35,14 @@ const providerSchema = new mongoose.Schema(
     experienceYears: { type: Number, default: 0, min: 0 },
     profileImage: { type: String, default: "" },
     shopImages: [{ type: String }],
+    youtubeVideos: {
+      type: [youtubeVideoSchema],
+      default: [],
+      validate: {
+        validator: (arr) => !Array.isArray(arr) || arr.length <= 5,
+        message: "Maximum 5 YouTube videos are allowed per partner.",
+      },
+    },
     offersHomeService: { type: Boolean, default: true },
     offersShopService: { type: Boolean, default: false },
 

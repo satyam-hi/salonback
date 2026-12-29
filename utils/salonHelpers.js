@@ -575,3 +575,37 @@ export const recordCompletedSaleAndCheckCommission = async (appointment, setting
     partner,
   };
 };
+
+// Extract strict 11-character YouTube video ID from standard, short, mobile, embed, Shorts & Live URLs
+export const extractYouTubeVideoId = (rawUrl) => {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  let parsed;
+  try {
+    parsed = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+  } catch {
+    return null;
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "").replace(/^m\./, "");
+  let id = "";
+
+  if (host === "youtu.be") {
+    id = parsed.pathname.split("/").filter(Boolean)[0] || "";
+  } else if (host === "youtube.com" || host === "youtube-nocookie.com") {
+    if (parsed.pathname === "/watch") {
+      id = parsed.searchParams.get("v") || "";
+    } else {
+      const parts = parsed.pathname.split("/").filter(Boolean);
+      if (["shorts", "embed", "live", "v"].includes(parts[0]) && parts[1]) {
+        id = parts[1];
+      }
+    }
+  } else {
+    return null;
+  }
+
+  return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+};

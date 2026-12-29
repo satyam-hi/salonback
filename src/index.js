@@ -21,6 +21,7 @@ app.use(
       "https://afront.onrender.com",
       "https://afrontself.vercel.app",
       "https://afrontselfbuty.vercel.app",
+      "https://salonfront-flame.vercel.app",
     ],
     credentials: true,
   })
